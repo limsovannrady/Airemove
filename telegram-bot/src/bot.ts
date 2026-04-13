@@ -3,6 +3,17 @@ import { removeBackground } from "@imgly/background-removal-node";
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const IMGLY_DIST = path.resolve(
+  __dirname,
+  "../node_modules/@imgly/background-removal-node/dist",
+);
+const IMGLY_PUBLIC_PATH = "file://" + IMGLY_DIST + "/";
+console.log("IMGLY dist path:", IMGLY_DIST);
+console.log("resources.json exists:", fs.existsSync(path.join(IMGLY_DIST, "resources.json")));
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 if (!token) {
@@ -14,26 +25,13 @@ const bot = new TelegramBot(token, { polling: true });
 
 console.log("Telegram Background Remover Bot is running...");
 
-const MIME_TO_EXT: Record<string, string> = {
-  "image/jpeg": "jpg",
-  "image/jpg": "jpg",
-  "image/png": "png",
-  "image/webp": "webp",
-  "image/bmp": "bmp",
-  "image/tiff": "tiff",
-  "image/gif": "gif",
-};
-
-function getMimeExtension(mimeType: string): string {
-  return MIME_TO_EXT[mimeType.toLowerCase()] ?? "jpg";
-}
-
 bot.onText(/\/start/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
     "👋 សូមស្វាគមន៍!\n\n" +
-      "📎 ផ្ញើរូបភាពជា *ឯកសារ (File)* ហើយខ្ញុំនឹងដកផ្ទៃខាងក្រោយចេញ។\n\n" +
-      "របៀបផ្ញើ:\nចុច 📎 → ឯកសារ → ជ្រើសរូបភាព → ផ្ញើ\n\n" +
+      "📷 ផ្ញើរូបភាព (Photo ឬ File) ហើយខ្ញុំនឹងដកផ្ទៃខាងក្រោយចេញ!\n\n" +
+      "💡 *គន្លឹះ:* ដើម្បីគុណភាពខ្ពស់បំផុត សូមផ្ញើជា *ឯកសារ (File)*\n" +
+      "ចុច 📎 → ឯកសារ → ជ្រើសរូបភាព → ផ្ញើ\n\n" +
       "/help - ជំនួយ",
     { parse_mode: "Markdown" },
   );
@@ -43,63 +41,74 @@ bot.onText(/\/help/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
     "📖 *របៀបប្រើ:*\n\n" +
-      "1. ចុច 📎 → *ឯកសារ* (File)\n" +
-      "2. ជ្រើសរូបភាព (JPG, PNG, WEBP...)\n" +
-      "3. ផ្ញើ → ទទួល PNG គ្មានផ្ទៃខាងក្រោយ\n\n" +
-      "⚠️ ផ្ញើជា *ឯកសារ* ប៉ុណ្ណោះ (មិនមែន Photo)\n" +
-      "ព្រោះ Telegram បង្ហាប់ Photo ស្វ័យប្រវត្តិ។\n\n" +
-      "/start - ចាប់ផ្តើម\n/help - ជំនួយ",
+      "📷 *ផ្ញើជា Photo:* ងាយស្រួល (Telegram អាចបង្ហាប់)\n" +
+      "📎 *ផ្ញើជា File:* គុណភាពខ្ពស់បំផុត (ណែនាំ!)\n\n" +
+      "ទម្រង់: JPG, PNG, WEBP, BMP, TIFF\n" +
+      "ទំហំអតិបរមា: 20MB\n\n" +
+      "/start - ចាប់ផ្តើម",
     { parse_mode: "Markdown" },
   );
 });
+
+async function downloadFile(fileId: string): Promise<Buffer> {
+  const fileLink = await bot.getFileLink(fileId);
+  const response = await fetch(fileLink);
+  if (!response.ok) throw new Error(`Download failed: HTTP ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function tryRemoveBackground(inputBuffer: Buffer, mimeType: string): Promise<Buffer> {
+  const models: Array<"large" | "medium" | "small"> = ["large", "medium", "small"];
+
+  for (const model of models) {
+    try {
+      console.log(`Trying model: ${model}`);
+      const blob = new Blob([inputBuffer], { type: mimeType });
+      const resultBlob = await removeBackground(blob, {
+        publicPath: IMGLY_PUBLIC_PATH,
+        model,
+        output: {
+          format: "image/png",
+          quality: 1.0,
+        },
+      });
+      console.log(`Success with model: ${model}`);
+      return Buffer.from(await resultBlob.arrayBuffer());
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`Model ${model} failed: ${msg}`);
+      if (model === "small") throw err;
+    }
+  }
+  throw new Error("All models failed");
+}
 
 async function processImage(
   chatId: number,
   fileId: string,
   messageId: number,
   mimeType: string,
+  label: string,
 ) {
   const statusMsg = await bot.sendMessage(
     chatId,
-    "⏳ កំពុងដំណើរការ... (AI Model ខ្ពស់បំផុត)\nសូមរង់ចាំ ១-៣ នាទី។",
+    `⏳ កំពុងដំណើរការ${label}...\nAI Model ខ្ពស់បំផុត — សូមរង់ចាំ ១-៣ នាទី។`,
     { reply_to_message_id: messageId },
   );
 
   const tmpDir = os.tmpdir();
-  const ext = getMimeExtension(mimeType);
-  const timestamp = Date.now();
-  const inputPath = path.join(tmpDir, `input_${timestamp}.${ext}`);
-  const outputPath = path.join(tmpDir, `output_${timestamp}.png`);
+  const outputPath = path.join(tmpDir, `output_${Date.now()}.png`);
 
   try {
-    console.log(`[${timestamp}] Downloading file... mime=${mimeType} ext=${ext}`);
-    const fileLink = await bot.getFileLink(fileId);
-    const response = await fetch(fileLink);
-    if (!response.ok) {
-      throw new Error(`Download failed: HTTP ${response.status}`);
-    }
+    console.log(`Downloading file... mime=${mimeType}`);
+    const inputBuffer = await downloadFile(fileId);
+    console.log(`Downloaded: ${inputBuffer.length} bytes`);
 
-    const arrayBuffer = await response.arrayBuffer();
-    const inputBuffer = Buffer.from(arrayBuffer);
-    fs.writeFileSync(inputPath, inputBuffer);
-    console.log(`[${timestamp}] Downloaded: ${inputBuffer.length} bytes → ${inputPath}`);
-
-    console.log(`[${timestamp}] Starting background removal...`);
-    const blob = await removeBackground(inputPath, {
-      model: "large",
-      output: {
-        format: "image/png",
-        quality: 1.0,
-      },
-    });
-    console.log(`[${timestamp}] Background removal done. Blob size: ${blob.size}`);
-
-    const resultBuffer = Buffer.from(await blob.arrayBuffer());
+    const resultBuffer = await tryRemoveBackground(inputBuffer, mimeType);
     fs.writeFileSync(outputPath, resultBuffer);
 
-    const originalSizeKB = Math.round(inputBuffer.length / 1024);
-    const resultSizeKB = Math.round(resultBuffer.length / 1024);
-    console.log(`[${timestamp}] Output saved: ${resultBuffer.length} bytes → ${outputPath}`);
+    const inKB = Math.round(inputBuffer.length / 1024);
+    const outKB = Math.round(resultBuffer.length / 1024);
 
     await bot.sendDocument(
       chatId,
@@ -108,8 +117,7 @@ async function processImage(
         reply_to_message_id: messageId,
         caption:
           `✅ ដកផ្ទៃខាងក្រោយចេញបានជោគជ័យ!\n` +
-          `📁 Format: PNG (lossless)\n` +
-          `📥 Input: ${originalSizeKB} KB → 📤 Output: ${resultSizeKB} KB`,
+          `📁 PNG (lossless) | Input: ${inKB}KB → Output: ${outKB}KB`,
       },
       {
         filename: "background_removed.png",
@@ -119,29 +127,34 @@ async function processImage(
 
     await bot.deleteMessage(chatId, statusMsg.message_id);
   } catch (error: unknown) {
-    const errMsg = error instanceof Error
-      ? `${error.message}\n${error.stack ?? ""}`
-      : String(error);
-    console.error(`[${timestamp}] Error processing image:\n${errMsg}`);
+    const errMsg = error instanceof Error ? error.message : String(error);
+    console.error(`Processing failed: ${errMsg}`);
+    if (error instanceof Error && error.stack) {
+      console.error(error.stack);
+    }
 
     await bot.editMessageText(
-      "❌ មិនអាចដំណើរការរូបភាពបានទេ។\nសូមព្យាយាមម្តងទៀត ឬផ្ញើជា JPG/PNG ។",
+      "❌ មិនអាចដំណើរការរូបភាពបានទេ។\n\n" +
+        "សូមព្យាយាម:\n" +
+        "• ផ្ញើរូបភាព JPG ឬ PNG ធម្មតា\n" +
+        "• ទំហំតូចជា 10MB\n" +
+        "• រូបភាពមានការបញ្ចូលព័ត៌មានល្អ",
       { chat_id: chatId, message_id: statusMsg.message_id },
     );
   } finally {
-    if (fs.existsSync(inputPath)) fs.unlinkSync(inputPath);
     if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
   }
 }
 
 bot.on("photo", async (msg) => {
-  await bot.sendMessage(
+  const photo = msg.photo!;
+  const largest = photo[photo.length - 1];
+  await processImage(
     msg.chat.id,
-    "❌ *មិនទទួលរូបថតធម្មតាទេ!*\n\n" +
-      "Telegram បង្ហាប់រូបថតស្វ័យប្រវត្តិ → គុណភាពធ្លាក់ចុះ\n\n" +
-      "📎 *សូមផ្ញើជា ឯកសារ (File):*\n" +
-      "ចុច 📎 → *ឯកសារ* → ជ្រើសរូបភាព → ផ្ញើ",
-    { reply_to_message_id: msg.message_id, parse_mode: "Markdown" },
+    largest.file_id,
+    msg.message_id,
+    "image/jpeg",
+    " (Photo)",
   );
 });
 
@@ -169,7 +182,13 @@ bot.on("document", async (msg) => {
     return;
   }
 
-  await processImage(msg.chat.id, doc.file_id, msg.message_id, mimeType);
+  await processImage(
+    msg.chat.id,
+    doc.file_id,
+    msg.message_id,
+    mimeType,
+    " (File)",
+  );
 });
 
 bot.on("polling_error", (error) => {
