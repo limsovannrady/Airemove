@@ -14,46 +14,78 @@ const bot = new TelegramBot(token, { polling: true });
 
 console.log("Telegram Background Remover Bot is running...");
 
+const MIME_TO_EXT: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/bmp": "bmp",
+  "image/tiff": "tiff",
+  "image/gif": "gif",
+};
+
+function getMimeExtension(mimeType: string): string {
+  return MIME_TO_EXT[mimeType.toLowerCase()] ?? "jpg";
+}
+
 bot.onText(/\/start/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
-    "👋 សូមស្វាគមន៍! ផ្ញើរូបភាពមកខ្ញុំ ហើយខ្ញុំនឹងដកផ្ទៃខាងក្រោយចេញសម្រាប់អ្នក។\n\n" +
-      "📌 ដើម្បីទទួលបានរូបភាពគុណភាពខ្ពស់បំផុត សូមផ្ញើរូបភាពជា *ឯកសារ (File/Document)* មិនមែនជារូបថតធម្មតាទេ។\n\n" +
-      "📷 ផ្ញើរូបភាពជា រូបថត ឬ ឯកសារ ហើយខ្ញុំនឹងដំណើរការភ្លាមៗ!",
-    { parse_mode: "Markdown" },
+    "👋 *សូមស្វាគមន៍មក Background Remover Bot\\!*\n\n" +
+      "🤖 ខ្ញុំប្រើ AI ដើម្បីដកផ្ទៃខាងក្រោយចេញពីរូបភាព ដោយរក្សាគុណភាពខ្ពស់បំផុត\\.\n\n" +
+      "📎 *របៀបផ្ញើ \\(សំខាន់ណាស់\\):*\n" +
+      "✅ ផ្ញើជា *ឯកសារ \\(File/Document\\)* ← គុណភាពខ្ពស់បំផុត\n" +
+      "❌ រូបថតធម្មតា ← Telegram បង្ហាប់, Bot មិនទទួលទេ\n\n" +
+      "📌 នៅក្នុង Telegram :\\nចុច 📎 → *ឯកសារ* → ជ្រើស *Gallery ឬ Files* → ផ្ញើ\n\n" +
+      "/help \\- ជំនួយ",
+    { parse_mode: "MarkdownV2" },
   );
 });
 
 bot.onText(/\/help/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
-    "📖 *របៀបប្រើប្រាស់ Bot នេះ:*\n\n" +
-      "1️⃣ ផ្ញើរូបភាពជា *ឯកសារ (Document)* ដើម្បីទទួលបានគុណភាពខ្ពស់បំផុត\n" +
-      "2️⃣ រង់ចាំខណៈពេលខ្ញុំកំពុងដំណើរការ\n" +
-      "3️⃣ ទទួលបានរូបភាព PNG គ្មានផ្ទៃខាងក្រោយ!\n\n" +
-      "📌 *ចំណាំ:* ប្រសិនបើផ្ញើជារូបថតធម្មតា Telegram នឹងកាត់បន្ថយគុណភាព។ " +
-      "ផ្ញើជា *ឯកសារ* ដើម្បីរក្សាគុណភាពដើម។\n\n" +
+    "📖 *របៀបប្រើប្រាស់:*\n\n" +
+      "*ជំហាន ១:* ចុចរូបបន្ទាត់ 📎\n" +
+      "*ជំហាន ២:* ជ្រើស *File* \\(មិនមែន Photo\\)\n" +
+      "*ជំហាន ៣:* ជ្រើសរូបភាពពី Gallery ឬ Files\n" +
+      "*ជំហាន ៤:* ផ្ញើ → Bot ដំណើរការ\n" +
+      "*ជំហាន ៥:* ទទួលបាន PNG គ្មានផ្ទៃខាងក្រោយ ✅\n\n" +
+      "⚠️ *ចំណាំ:* ផ្ញើជា *File* ប៉ុណ្ណោះ \\- Telegram Photo ត្រូវបានបង្ហាប់ ដែលកាត់បន្ថយគុណភាព\\.\n\n" +
+      "*ទម្រង់ដែលអាចប្រើ:* JPG, PNG, WEBP, BMP, TIFF\n\n" +
       "⚙️ *ពាក្យបញ្ជា:*\n" +
-      "/start - ចាប់ផ្តើម Bot\n" +
-      "/help - បង្ហាញជំនួយ",
-    { parse_mode: "Markdown" },
+      "/start \\- ចាប់ផ្តើម\n" +
+      "/help \\- ជំនួយ",
+    { parse_mode: "MarkdownV2" },
   );
 });
 
-async function processImage(chatId: number, fileId: string, messageId: number) {
+async function processImage(
+  chatId: number,
+  fileId: string,
+  messageId: number,
+  mimeType: string,
+) {
   const statusMsg = await bot.sendMessage(
     chatId,
-    "⏳ កំពុងដំណើរការរូបភាព (AI Model ខ្ពស់បំផុត)...\nសូមរង់ចាំ ១-៣ នាទី។",
+    "⏳ កំពុងដំណើរការ (AI Model ខ្ពស់បំផុត)...\nសូមរង់ចាំ ១-៣ នាទី។",
     { reply_to_message_id: messageId },
   );
 
   const tmpDir = os.tmpdir();
-  const inputPath = path.join(tmpDir, `input_${Date.now()}`);
-  const outputPath = path.join(tmpDir, `output_${Date.now()}.png`);
+  const ext = getMimeExtension(mimeType);
+  const timestamp = Date.now();
+  const inputPath = path.join(tmpDir, `input_${timestamp}.${ext}`);
+  const outputPath = path.join(tmpDir, `output_${timestamp}.png`);
 
   try {
     const fileLink = await bot.getFileLink(fileId);
+
     const response = await fetch(fileLink);
+    if (!response.ok) {
+      throw new Error(`Failed to download file: ${response.status}`);
+    }
+
     const arrayBuffer = await response.arrayBuffer();
     const inputBuffer = Buffer.from(arrayBuffer);
     fs.writeFileSync(inputPath, inputBuffer);
@@ -70,12 +102,19 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
     const resultBuffer = Buffer.from(await blob.arrayBuffer());
     fs.writeFileSync(outputPath, resultBuffer);
 
+    const originalSizeKB = Math.round(inputBuffer.length / 1024);
+    const resultSizeKB = Math.round(resultBuffer.length / 1024);
+
     await bot.sendDocument(
       chatId,
       outputPath,
       {
         reply_to_message_id: messageId,
-        caption: "✅ ដកផ្ទៃខាងក្រោយចេញបានជោគជ័យ! 🎉\n📁 ឯកសារ PNG គុណភាពខ្ពស់បំផុត",
+        caption:
+          `✅ ដកផ្ទៃខាងក្រោយចេញបានជោគជ័យ!\n` +
+          `📁 Format: PNG (lossless)\n` +
+          `📥 ទំហំ input: ${originalSizeKB} KB\n` +
+          `📤 ទំហំ output: ${resultSizeKB} KB`,
       },
       {
         filename: "background_removed.png",
@@ -87,7 +126,7 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
   } catch (error) {
     console.error("Error processing image:", error);
     await bot.editMessageText(
-      "❌ សូមទោស! មិនអាចដំណើរការរូបភាពនេះបានទេ។ សូមព្យាយាមម្តងទៀតជាមួយរូបភាពផ្សេង។",
+      "❌ មិនអាចដំណើរការរូបភាពនេះបានទេ។\nសូមព្យាយាមម្តងទៀតជាមួយរូបភាពផ្សេង។",
       { chat_id: chatId, message_id: statusMsg.message_id },
     );
   } finally {
@@ -97,34 +136,41 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
 }
 
 bot.on("photo", async (msg) => {
-  const photo = msg.photo!;
-  const largestPhoto = photo[photo.length - 1];
-
   await bot.sendMessage(
     msg.chat.id,
-    "📌 *ណែនាំ:* ដើម្បីទទួលបានគុណភាពខ្ពស់បំផុត សូមផ្ញើរូបភាពជា *ឯកសារ (Document)* " +
-      "ព្រោះ Telegram កាត់បន្ថយទំហំរូបថតធម្មតា។ កំពុងដំណើរការ...",
-    { reply_to_message_id: msg.message_id, parse_mode: "Markdown" },
+    "❌ *មិនទទួលរូបថតធម្មតាទេ\\!*\n\n" +
+      "Telegram បង្ហាប់រូបថតស្វ័យប្រវត្តិ ដែលកាត់បន្ថយគុណភាព\\.\n\n" +
+      "📎 *សូមផ្ញើជា ឯកសារ \\(File\\):*\n" +
+      "ចុច 📎 → *ឯកសារ* → ជ្រើសរូបភាព → ផ្ញើ",
+    { reply_to_message_id: msg.message_id, parse_mode: "MarkdownV2" },
   );
-
-  await processImage(msg.chat.id, largestPhoto.file_id, msg.message_id);
 });
 
 bot.on("document", async (msg) => {
   const doc = msg.document;
   if (!doc) return;
 
-  const mimeType = doc.mime_type || "";
+  const mimeType = doc.mime_type ?? "";
   if (!mimeType.startsWith("image/")) {
     await bot.sendMessage(
       msg.chat.id,
-      "⚠️ សូមផ្ញើឯកសារជារូបភាព (PNG, JPG, WEBP ។ល។)",
+      "⚠️ សូមផ្ញើឯកសារជារូបភាព (JPG, PNG, WEBP, BMP, TIFF)",
       { reply_to_message_id: msg.message_id },
     );
     return;
   }
 
-  await processImage(msg.chat.id, doc.file_id, msg.message_id);
+  const maxSizeBytes = 20 * 1024 * 1024;
+  if (doc.file_size && doc.file_size > maxSizeBytes) {
+    await bot.sendMessage(
+      msg.chat.id,
+      "⚠️ រូបភាពធំពេក! ទំហំអតិបរមា 20MB។",
+      { reply_to_message_id: msg.message_id },
+    );
+    return;
+  }
+
+  await processImage(msg.chat.id, doc.file_id, msg.message_id, mimeType);
 });
 
 bot.on("polling_error", (error) => {
