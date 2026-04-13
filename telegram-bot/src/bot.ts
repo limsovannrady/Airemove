@@ -17,33 +17,38 @@ console.log("Telegram Background Remover Bot is running...");
 bot.onText(/\/start/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
-    "👋 Welcome! Send me a photo and I'll remove its background for you.\n\n" +
-      "Just send any image as a photo or file, and I'll process it.",
+    "👋 សូមស្វាគមន៍! ផ្ញើរូបភាពមកខ្ញុំ ហើយខ្ញុំនឹងដកផ្ទៃខាងក្រោយចេញសម្រាប់អ្នក។\n\n" +
+      "📌 ដើម្បីទទួលបានរូបភាពគុណភាពខ្ពស់បំផុត សូមផ្ញើរូបភាពជា *ឯកសារ (File/Document)* មិនមែនជារូបថតធម្មតាទេ។\n\n" +
+      "📷 ផ្ញើរូបភាពជា រូបថត ឬ ឯកសារ ហើយខ្ញុំនឹងដំណើរការភ្លាមៗ!",
+    { parse_mode: "Markdown" },
   );
 });
 
 bot.onText(/\/help/, (msg) => {
   bot.sendMessage(
     msg.chat.id,
-    "📖 How to use this bot:\n\n" +
-      "1. Send me a photo (as photo or document)\n" +
-      "2. Wait while I process it\n" +
-      "3. Receive the image with background removed!\n\n" +
-      "Commands:\n" +
-      "/start - Start the bot\n" +
-      "/help - Show this help message",
+    "📖 *របៀបប្រើប្រាស់ Bot នេះ:*\n\n" +
+      "1️⃣ ផ្ញើរូបភាពជា *ឯកសារ (Document)* ដើម្បីទទួលបានគុណភាពខ្ពស់បំផុត\n" +
+      "2️⃣ រង់ចាំខណៈពេលខ្ញុំកំពុងដំណើរការ\n" +
+      "3️⃣ ទទួលបានរូបភាព PNG គ្មានផ្ទៃខាងក្រោយ!\n\n" +
+      "📌 *ចំណាំ:* ប្រសិនបើផ្ញើជារូបថតធម្មតា Telegram នឹងកាត់បន្ថយគុណភាព។ " +
+      "ផ្ញើជា *ឯកសារ* ដើម្បីរក្សាគុណភាពដើម។\n\n" +
+      "⚙️ *ពាក្យបញ្ជា:*\n" +
+      "/start - ចាប់ផ្តើម Bot\n" +
+      "/help - បង្ហាញជំនួយ",
+    { parse_mode: "Markdown" },
   );
 });
 
 async function processImage(chatId: number, fileId: string, messageId: number) {
   const statusMsg = await bot.sendMessage(
     chatId,
-    "⏳ Processing your image... This may take a moment.",
+    "⏳ កំពុងដំណើរការរូបភាព... សូមរង់ចាំបន្តិច។",
     { reply_to_message_id: messageId },
   );
 
   const tmpDir = os.tmpdir();
-  const inputPath = path.join(tmpDir, `input_${Date.now()}.jpg`);
+  const inputPath = path.join(tmpDir, `input_${Date.now()}`);
   const outputPath = path.join(tmpDir, `output_${Date.now()}.png`);
 
   try {
@@ -53,7 +58,13 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
     const inputBuffer = Buffer.from(arrayBuffer);
     fs.writeFileSync(inputPath, inputBuffer);
 
-    const blob = await removeBackground(inputPath);
+    const blob = await removeBackground(inputPath, {
+      output: {
+        format: "image/png",
+        quality: 1.0,
+      },
+    });
+
     const resultBuffer = Buffer.from(await blob.arrayBuffer());
     fs.writeFileSync(outputPath, resultBuffer);
 
@@ -62,7 +73,7 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
       outputPath,
       {
         reply_to_message_id: messageId,
-        caption: "✅ Background removed!",
+        caption: "✅ ដកផ្ទៃខាងក្រោយចេញបានជោគជ័យ! 🎉\n📁 ឯកសារ PNG គុណភាពខ្ពស់បំផុត",
       },
       {
         filename: "background_removed.png",
@@ -74,7 +85,7 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
   } catch (error) {
     console.error("Error processing image:", error);
     await bot.editMessageText(
-      "❌ Sorry, I couldn't process this image. Please try again with a different image.",
+      "❌ សូមទោស! មិនអាចដំណើរការរូបភាពនេះបានទេ។ សូមព្យាយាមម្តងទៀតជាមួយរូបភាពផ្សេង។",
       { chat_id: chatId, message_id: statusMsg.message_id },
     );
   } finally {
@@ -86,6 +97,14 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
 bot.on("photo", async (msg) => {
   const photo = msg.photo!;
   const largestPhoto = photo[photo.length - 1];
+
+  await bot.sendMessage(
+    msg.chat.id,
+    "📌 *ណែនាំ:* ដើម្បីទទួលបានគុណភាពខ្ពស់បំផុត សូមផ្ញើរូបភាពជា *ឯកសារ (Document)* " +
+      "ព្រោះ Telegram កាត់បន្ថយទំហំរូបថតធម្មតា។ កំពុងដំណើរការ...",
+    { reply_to_message_id: msg.message_id, parse_mode: "Markdown" },
+  );
+
   await processImage(msg.chat.id, largestPhoto.file_id, msg.message_id);
 });
 
@@ -95,9 +114,11 @@ bot.on("document", async (msg) => {
 
   const mimeType = doc.mime_type || "";
   if (!mimeType.startsWith("image/")) {
-    await bot.sendMessage(msg.chat.id, "⚠️ Please send an image file.", {
-      reply_to_message_id: msg.message_id,
-    });
+    await bot.sendMessage(
+      msg.chat.id,
+      "⚠️ សូមផ្ញើឯកសារជារូបភាព (PNG, JPG, WEBP ។ល។)",
+      { reply_to_message_id: msg.message_id },
+    );
     return;
   }
 
