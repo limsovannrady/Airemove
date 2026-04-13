@@ -43,7 +43,7 @@ bot.onText(/\/help/, (msg) => {
 async function processImage(chatId: number, fileId: string, messageId: number) {
   const statusMsg = await bot.sendMessage(
     chatId,
-    "⏳ កំពុងដំណើរការរូបភាព... សូមរង់ចាំបន្តិច។",
+    "⏳ កំពុងដំណើរការរូបភាព (AI Model ខ្ពស់បំផុត)...\nសូមរង់ចាំ ១-៣ នាទី។",
     { reply_to_message_id: messageId },
   );
 
@@ -59,6 +59,8 @@ async function processImage(chatId: number, fileId: string, messageId: number) {
     fs.writeFileSync(inputPath, inputBuffer);
 
     const blob = await removeBackground(inputPath, {
+      model: "large",
+      proxyToWorker: false,
       output: {
         format: "image/png",
         quality: 1.0,
