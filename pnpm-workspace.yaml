@@ -39,6 +39,7 @@ packages:
   - lib/*
   - lib/integrations/*
   - scripts
+  - telegram-bot
 
 catalog:
   '@replit/vite-plugin-cartographer': ^0.5.1
@@ -72,6 +73,8 @@ onlyBuiltDependencies:
   - esbuild
   - msw
   - unrs-resolver
+  - onnxruntime-node
+  - sharp
 
 overrides:
   # replit uses linux-x64 only, we can exclude all other platforms
